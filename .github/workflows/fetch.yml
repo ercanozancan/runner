@@ -45,6 +45,7 @@ jobs:
         id: ed
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ED_MODEL: ${{ vars.ED_MODEL || 'claude-opus-5-5' }}
           ED_DRY: ${{ github.event.inputs.ed_dry || '0' }}
         run: python scripts/editorial.py

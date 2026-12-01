@@ -65,3 +65,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run post.yml -R "${{ github.repository }}"
+
+      # Saat bekçisi (1 Ara 2026): clock zinciri koptuysa yeniden başlatır. 30 Kas'ta zincir kopunca saat başı cron
+      # 4 saat 24 dk ateşlenmedi; fetch kendi cron'uyla ya da Mac'teki işle de çalıştığı için ikinci bir yeniden başlatıcı.
+      # clock.yml kapalıysa (bilerek durdurulduysa) tetikleme sessizce başarısız olur.
+      - name: clock watchdog
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          alive=$(gh run list -R "${{ github.repository }}" -w clock.yml -L 5 --json status -q '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo 1)
+          if [ "${alive:-1}" = "0" ]; then
+            gh workflow run clock.yml -R "${{ github.repository }}" && echo "saat zinciri yeniden başlatıldı" || echo "saat başlatılamadı (kapalı olabilir)"
+          else
+            echo "saat dönüyor"
+          fi

@@ -1,14 +1,23 @@
 name: clock
 
-# Ana saat (v4, 26 Eki: +lineupwatch :x2). GitHub'ın cron'u güvenilmez (25 Eki: fetch cron'u 15 saatte 1 kez ateşlendi);
-# eskiden bu işi Mac'teki launchd yapıyordu. Bu workflow ~5 saat 50 dk döner: her 10 dk fetch.yml'i,
-# her 10 dk matchcards.yml'i tetikler, bitmeden kendini yeniden başlatır (zincir).
-# Zincir koparsa (GitHub kesintisi, elle iptal) saat başı cron ya da "Run workflow" yeniden başlatır;
-# zincir dönüyorsa yeni gelen run bunu görüp saniyeler içinde çıkar (ikinci saat dönmez).
+# Ana saat (v5, 1 Ara 2026). GitHub'ın cron'u güvenilmez; bu workflow ~5 saat 40 dk döner: her 10 dk fetch.yml'i (:x0)
+# ve post.yml'i (:x5) tetikler, bitmeden kendini yeniden başlatır (zincir).
+#
+# v5 değişiklikleri — 30 Kas kesintisinin nedeni: GitHub'ın makinesi iş ortasında koptu ("hosted runner lost communication"),
+# "restart chain" adımı hiç çalışmadı ve saat başı cron ancak 4 saat 24 dk sonra ateşlendi.
+#   1. Zincir kopunca yeniden başlatan üç bağımsız bekçi var: buradaki cron (artık saatte 3 kez), fetch.yml'in son adımı
+#      ve Mac'teki video işi (5 dk'da bir). Hepsi yalnızca dönen bir clock yoksa başlatır.
+#   2. Aynı anda iki saat başlarsa ikisi de çıkmasın diye kural: ESKİ olan (küçük run id) döner, yeni olan çıkar.
+#      Döngü de her turda kendinden eski bir saat var mı diye bakar.
+#   3. Döngü 335 dk: iş artık 358 dk sınırına takılıp "cancelled" bitmiyor (eskiden iki çalıştırmadan biri öyle bitiyordu).
+#   4. Zincir yenileme 5 kez denenir.
+#   5. matchcards.yml ve lineupwatch.yml tetiklenmiyor (eski kimliğin akışları; 1 Ara'da kapatıldı).
+# Durdurmak için: clock, fetch ve post iş akışlarını kapat (Disable workflow). Yalnızca çalışan clock'u iptal etmek yetmez;
+# bekçiler yeniden başlatır.
 
 on:
   schedule:
-    - cron: "7 * * * *"        # yalnızca yeniden başlatıcı
+    - cron: "7,27,47 * * * *"    # yalnızca yeniden başlatıcı (GitHub çoğunu atlıyor; sık yazmak ateşlenme şansını artırır)
   workflow_dispatch: {}
 
 permissions:
@@ -22,34 +31,40 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      LOOP_MIN: 350            # toplam döngü (dk); job sınırı 360
+      LOOP_MIN: 335            # toplam döngü (dk); son tur en geç ~347. dk'da biter, job sınırı 358
     steps:
       - name: tek saat kontrolü
         id: guard
         run: |
-          # Benden başka dönen clock var mı? (zincir devri sırasında eski run 1-2 dk daha açık kalabilir → bekle)
+          # Benden ESKİ (run id'si küçük) dönen clock var mı? Zincir devrinde eski run birkaç saniye daha açık kalır → bekle.
+          older() { gh run list -R "$REPO" -w clock.yml -s in_progress --json databaseId -q "[.[] | select(.databaseId < $GITHUB_RUN_ID)] | length" 2>/dev/null || echo 0; }
+          o=0
           for n in 1 2 3 4 5 6; do
-            others=$(gh run list -R "$REPO" -w clock.yml -s in_progress --json databaseId -q '.[].databaseId' | grep -v "^$GITHUB_RUN_ID$" | wc -l)
-            [ "$others" -eq 0 ] && break
-            echo "başka clock dönüyor ($others), $n/6 bekleniyor"; sleep 30
+            o=$(older); [ "${o:-0}" -eq 0 ] && break
+            echo "benden eski bir clock dönüyor ($o), $n/6 bekleniyor"; sleep 20
           done
-          if [ "$others" -ne 0 ]; then echo "zincir zaten dönüyor, çıkılıyor"; echo "run=0" >> "$GITHUB_OUTPUT"; else echo "run=1" >> "$GITHUB_OUTPUT"; fi
+          if [ "${o:-0}" -ne 0 ]; then echo "zincir zaten dönüyor, çıkılıyor"; echo "run=0" >> "$GITHUB_OUTPUT"; else echo "run=1" >> "$GITHUB_OUTPUT"; fi
 
       - name: loop
         if: steps.guard.outputs.run == '1'
         run: |
-          start=$(date +%s); i=0
+          older() { gh run list -R "$REPO" -w clock.yml -s in_progress --json databaseId -q "[.[] | select(.databaseId < $GITHUB_RUN_ID)] | length" 2>/dev/null || echo 0; }
           fire() { gh workflow run "$1" -R "$REPO" && echo "$(date -u +%H:%M) $1" || echo "$(date -u +%H:%M) $1 TETİKLENEMEDİ"; }
+          start=$(date +%s)
           while [ $(( ($(date +%s) - start) / 60 )) -lt "$LOOP_MIN" ]; do
             now=$(date +%s); sleep $(( 600 - now % 600 ))        # :x0 dakikalarına hizalan
-            i=$((i+1))
-            fire fetch.yml                                        # :x0 fetch + editoryal (kuyruğa post girerse post.yml'i kendisi tetikler)
-            sleep 60; fire matchcards.yml                        # :x1 her 10 dk (kadro kartları açıklanır açıklanmaz; sayfa önbelleği var)
-            sleep 60; fire lineupwatch.yml                        # :x2 kadro bekçisi: maça ≤75 dk kala 2 dk'da bir yoklar (yoksa ~20 sn'de çıkar)
-            sleep 180; fire post.yml                              # :x5 kuyruk boşsa 30 sn'de biter; matchcards kartlarını atar
+            o=$(older)
+            if [ "${o:-0}" -ne 0 ]; then echo "benden eski bir clock dönüyor; bu saat duruyor"; touch "$RUNNER_TEMP/yield"; break; fi
+            fire fetch.yml                                        # :x0 tarama + video işleme (hazır klip varsa post.yml'i kendisi de tetikler)
+            sleep 300; fire post.yml                              # :x5 sırası gelen hazır klibi paylaşır; yoksa saniyeler içinde biter
           done
 
       - name: restart chain
         if: steps.guard.outputs.run == '1' && always()
         run: |
-          gh workflow run clock.yml -R "$REPO" && echo "zincir yenilendi" || echo "ZİNCİR YENİLENEMEDİ — saat başı cron ya da Run workflow yeniden başlatır"
+          if [ -f "$RUNNER_TEMP/yield" ]; then echo "eski saate bırakıldı; zincir yenilenmiyor"; exit 0; fi
+          for n in 1 2 3 4 5; do
+            if gh workflow run clock.yml -R "$REPO"; then echo "zincir yenilendi"; exit 0; fi
+            echo "yenileme denemesi $n/5 başarısız"; sleep 20
+          done
+          echo "ZİNCİR YENİLENEMEDİ — cron, fetch.yml'deki bekçi ya da Mac'teki bekçi yeniden başlatır"

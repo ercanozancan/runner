@@ -60,6 +60,9 @@ jobs:
           X_ACCESS_SECRET: ${{ secrets.X_ACCESS_SECRET }}
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}     # Instagram işletme anahtarı (Unified login, süresiz); tanımlı değilse Instagram adımı atlanır
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}             # YouTube yükleme (scripts/youtube.py); üçü tanımlı değilse YouTube adımı atlanır
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           RUNNER_TOKEN: ${{ github.token }}                   # "ig-gecici" sürümüne geçici klip yüklemek için
         run: python scripts/fetch_and_post.py post
 

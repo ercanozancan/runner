@@ -64,6 +64,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_X_BOT_TOKEN: ${{ secrets.TELEGRAM_X_BOT_TOKEN }}   # X için elle paylaşım botu (scripts/tg_x.py); tanımlı değilse adım atlanır
           RUNNER_TOKEN: ${{ github.token }}                   # "ig-gecici" sürümüne geçici klip yüklemek için
         run: python scripts/fetch_and_post.py post
 
